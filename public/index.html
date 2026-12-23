@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>顔＋QR 出退勤システム</title>
+<style>
+:root{--bg:#eef1ee;--ink:#1c2a2e;--mute:#5d6d70;--line:#cfd8d5;--panel:#fbfcfb;--accent:#0f6b6b;--ok:#2e7d4f;--bad:#b3402e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif;line-height:1.6}
+header{padding:18px 28px;border-bottom:1px solid var(--line);background:var(--panel);font-size:20px;font-weight:700}
+main{display:grid;grid-template-columns:minmax(300px,480px) 1fr;gap:24px;padding:24px 28px;max-width:1100px;margin:0 auto}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+.cam{position:relative;background:#0e1a1c;border-radius:10px;overflow:hidden;aspect-ratio:4/3}
+.cam video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.cam canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cam .tag{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.6);color:#fff;padding:2px 10px;border-radius:20px;font-size:13px}
+.cam .stepbar{display:none;position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.72);color:#fff;padding:10px 14px;font-size:15px}
+@media(max-width:820px){.cam .stepbar{display:block}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+nav{display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+nav button{border:0;background:none;padding:10px 16px;font:inherit;color:var(--mute);cursor:pointer;border-bottom:3px solid transparent}
+nav button.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:700}
+nav button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.btn{background:var(--accent);color:#fff;border:0;padding:10px 18px;border-radius:6px;font:inherit;cursor:pointer}
+.btn.sub{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.btn.danger{background:#fff;color:var(--bad);border:1px solid var(--line);padding:4px 10px}
+.btn.mini{padding:4px 10px;font-size:14px}
+input[type=text],select{width:100%;padding:10px;border:1px solid var(--line);border-radius:6px;font:inherit;margin:6px 0 12px;background:#fff}
+input[type=month],input[type=number]{padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit}
+input[type=number]{width:90px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.msg{margin-top:14px;padding:12px 14px;border-radius:8px;background:#e6efed}
+.msg.ok{background:#dff0e6;color:#17482e}.msg.bad{background:#f6e2dd;color:#7a2a1c}
+.msg .hint{display:block;font-size:13px;margin-top:4px}
+.result{display:flex;gap:16px;align-items:center}
+.result img{width:96px;height:96px;object-fit:cover;border-radius:8px}
+.result h2{margin:0;font-size:26px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+.users{display:grid;gap:10px;margin-top:20px}
+.u{display:flex;gap:12px;align-items:center}
+.u img{width:44px;height:44px;border-radius:6px;object-fit:cover}
+.u span{flex:1}
+.qrbox{text-align:center;margin-top:14px}
+.hidden{display:none}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.chip{padding:3px 12px;border:1px solid var(--line);border-radius:20px;font-size:14px;color:var(--mute)}
+.chip.now{border-color:var(--accent);color:var(--accent);font-weight:700}
+.chip.done{background:#dff0e6;border-color:#9fcfb1;color:#17482e}
+.chip.in{background:#dff0e6;border-color:#9fcfb1;color:#17482e;font-weight:700}
+.badge{display:inline-block;font-size:12px;padding:0 8px;border-radius:10px;background:#fdf3d8;color:#6b5310;border:1px solid #e5cf8a;margin-left:6px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+</style>
+</head>
+<body>
+<header>顔＋QR 出退勤システム</header>
+<main>
+  <section>
+    <div class="cam">
+      <video id="video" autoplay muted playsinline></video>
+      <canvas id="fx"></canvas>
+      <div class="tag" id="camtag">カメラ起動中…</div>
+      <div class="stepbar" id="stepbar">読み込み中…</div>
+    </div>
+    <canvas id="work" class="hidden"></canvas>
+  </section>
+
+  <section class="panel">
+    <nav>
+      <button data-tab="checkin" class="on">打刻</button>
+      <button data-tab="register">登録</button>
+      <button data-tab="records">記録</button>
+    </nav>
+
+    <div id="tab-checkin">
+      <div id="step" class="msg" role="status" aria-live="polite">モデルを読み込み中…</div>
+      <div id="result" aria-live="polite"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn sub" id="qrModeBtn">QRコードで打刻する</button>
+        <button class="btn sub hidden" id="faceModeBtn">顔認証に戻る</button>
+      </div>
+      <div id="manualBox" class="hidden">
+        <h3>手動打刻（顔認証できない場合）</h3>
+        <label for="mUser">名前</label>
+        <select id="mUser"></select>
+        <label for="mReason">理由</label>
+        <input type="text" id="mReason" placeholder="例：マスク着用で認証できなかった">
+        <div class="row">
+          <button class="btn" id="mIn">出勤で打刻</button>
+          <button class="btn sub" id="mOut">退勤で打刻</button>
+        </div>
+        <div id="mMsg"></div>
+      </div>
+    </div>
+
+    <div id="tab-register" class="hidden">
+      <label for="name">名前</label>
+      <input type="text" id="name" placeholder="例：山田 太郎">
+      <button class="btn" id="capture">登録を開始</button>
+      <div id="chips" class="chips"></div>
+      <div id="regmsg"></div>
+      <div id="qrout" class="qrbox"></div>
+    </div>
+
+    <div id="tab-records" class="hidden">
+      <h3>出席状況（この授業 / 本日）</h3>
+      <div id="todayBox"></div>
+      <div class="toolbar">
+        <label>授業時間：<input type="number" id="periodMin" min="1" max="600"> 分</label>
+        <button class="btn sub" id="periodSave">設定を保存</button>
+        <span id="periodMsg"></span>
+      </div>
+      <div class="toolbar">
+        <label>月：<input type="month" id="csvMonth"></label>
+        <button class="btn sub" id="csvBtn">CSV出力</button>
+      </div>
+      <table>
+        <thead><tr><th>日時</th><th>名前</th><th>区分</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <h3>登録済みユーザー</h3>
+      <div class="users" id="users"></div>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>
+// ファイルとして直接開かれた場合は、サーバー経由のアドレスへ移動する
+if (location.protocol === 'file:') location.replace('http://localhost:3000');
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
+const THRESHOLD = 0.5;            // ငယ်လေ တင်းကြပ်လေ
+const FACE_TIMEOUT_MS = 15000;
+const FACEFIRST_TIMEOUT_MS = 20000;
+const $ = id => document.getElementById(id);
+const video = $('video'), work = $('work');
+let tab = 'checkin', state = 'loading', current = null, faceStart = 0, busy = false, regBusy = false;
+let allUsers = [], failCount = 0;
+let periodMin = 90;   // 授業時間（分）— サーバーの設定と同期する
+
+const opts = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
+let gpuQ = Promise.resolve();
+function gpu(fn) { const p = gpuQ.then(fn); gpuQ = p.catch(() => {}); return p; }   // 推論を1つずつ順番に実行
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const modeLabel = t => ({ in: '出勤', out: '退勤' })[t] || t;
+
+/* ---------- အသံ (အောင်မြင်/ပယ်ချ အသံ) ---------- */
+let actx = null;
+function beep(freq, dur, delay, type) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    const t0 = actx.currentTime + (delay || 0);
+    const o = actx.createOscillator(), gnode = actx.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    gnode.gain.setValueAtTime(0.0001, t0);
+    gnode.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
+    gnode.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(gnode); gnode.connect(actx.destination);
+    o.start(t0); o.stop(t0 + dur + 0.05);
+  } catch (e) {}
+}
+const soundOK = () => { beep(880, 0.12, 0); beep(1318, 0.18, 0.12); };
+const soundNG = () => { beep(196, 0.3, 0, 'square'); };
+
+/* ---------- အဆင့် စာသား (panel + camera overlay နှစ်ခုလုံး update) ---------- */
+function setStep(text, cls, hint) {
+  const el = $('step');
+  el.className = 'msg' + (cls ? ' ' + cls : '');
+  el.innerHTML = esc(text) + (hint ? '<span class="hint">' + esc(hint) + '</span>' : '');
+  $('stepbar').textContent = text;
+}
+
+/* ---------- 授業時間の設定と、出席状況の取得 ---------- */
+async function loadSettings() {
+  try {
+    const s = await fetch('/api/settings').then(r => r.json());
+    if (s && s.periodMinutes) periodMin = s.periodMinutes;
+  } catch (e) {}
+  const inp = $('periodMin');
+  if (inp) inp.value = periodMin;
+}
+
+async function refreshAtt() {
+  try { lastAtt = await fetch('/api/attendance').then(r => r.json()); } catch (e) {}
+}
+
+// この授業時間内に出席済みなら、その記録を返す（なければ null）
+function attendedInfo(userId) {
+  const a = lastAtt.find(x => x.userId === userId);   // lastAtt は新しい順
+  if (!a) return null;
+  return (Date.now() - new Date(a.time).getTime() < periodMin * 60000) ? a : null;
+}
+
+async function loadUsersCache() {
+  try { allUsers = await fetch('/api/users').then(r => r.json()); } catch (e) {}
+  const sel = $('mUser');
+  sel.innerHTML = allUsers.map(u => '<option value="' + u.id + '">' + esc(u.name) + '</option>').join('');
+}
+
+async function init() {
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+    ]);
+    $('camtag').textContent = 'モデル準備中…';
+    try {                                                   // 初回の遅延をなくすための試運転
+      const c = document.createElement('canvas'); c.width = c.height = 150;
+      await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(c);
+    } catch (e) { console.warn(e); }
+    let be = ''; try { be = ' (' + faceapi.tf.getBackend() + ')'; } catch (e) {}
+    $('camtag').textContent = '準備完了' + be;
+    await loadUsersCache();
+    await loadSettings();
+    await refreshAtt();
+    resetScan();
+    loop();
+  } catch (e) {
+    setStep('カメラまたはモデルを読み込めません: ' + e.message, 'bad');
+  }
+}
+
+const fx = { mode: 'idle', det: null, pct: 0, shown: 0, name: '', qr: null, matchSince: 0 };
+const pctOf = d => Math.max(0, Math.min(100, Math.round(100 - (d / THRESHOLD) * 20))); // THRESHOLD = 80%
+const mkDet = d => ({ box: d.detection.box, pts: d.landmarks.positions, t: Date.now() });
+
+function resetScan() {
+  refreshAtt();
+  state = 'facefirst'; current = null; faceStart = Date.now();
+  fx.det = null; fx.sm = null; fx.pct = 0; fx.shown = 0; fx.matchSince = 0;
+  if (tab === 'checkin') fx.mode = 'face';
+  $('qrModeBtn').classList.remove('hidden');
+  $('faceModeBtn').classList.add('hidden');
+  if (!allUsers.length) setStep('登録ユーザーがいません。「登録」タブから登録してください');
+  else setStep('顔をカメラに向けてください（名前を表示します。打刻するにはQRコードをかざしてください）');
+}
+
+function toQRMode() {
+  state = 'qr'; current = null;
+  fx.det = null; fx.sm = null; fx.pct = 0; fx.shown = 0; fx.matchSince = 0;
+  fx.mode = 'qr';
+  $('qrModeBtn').classList.add('hidden');
+  $('faceModeBtn').classList.remove('hidden');
+  setStep('① QRコードをカメラにかざしてください');
+}
+$('qrModeBtn').onclick = () => { if (!busy) toQRMode(); };
+$('faceModeBtn').onclick = () => { if (!busy) resetScan(); };
+
+async function loop() {
+  try {
+    if (tab === 'checkin' && !busy) {
+      if (state === 'facefirst') { await scanQR(true); if (state === 'facefirst' && !busy) await faceFirst(); }
+      else if (state === 'qr') await scanQR(false);
+      else if (state === 'face') await checkFace();
+    }
+  } catch (e) { console.error(e); }
+  setTimeout(loop, 120);
+}
+
+// မျက်နှာ ရွေ့တာကို မြန်မြန် လိုက်ဖမ်းတဲ့ loop (စစ်ဆေးတဲ့ loop နဲ့ သီးသန့်)
+async function trackLoop() {
+  try {
+    const want = state !== 'loading' && !busy && !regBusy && (tab === 'register' || tab === 'checkin');
+    if (want) {
+      const d = await gpu(() => faceapi.detectSingleFace(video, opts()).withFaceLandmarks());
+      if (d) fx.det = mkDet(d);
+    }
+  } catch (e) { console.error(e); }
+  setTimeout(trackLoop, 40);
+}
+
+/* ---------- 顔で本人確認（名前表示のみ・打刻しない。打刻は QR + 顔 のときだけ） ---------- */
+async function faceFirst() {
+  if (!allUsers.length) return;
+  const d = await gpu(() => faceapi.detectSingleFace(video, opts()).withFaceLandmarks().withFaceDescriptor());
+  if (d) {
+    let best = null, bestDist = Infinity;
+    for (const u of allUsers) {
+      const list = u.descriptors || [u.descriptor];
+      if (!list || !list.length) continue;
+      const dist = Math.min(...list.map(x => faceapi.euclideanDistance(d.descriptor, new Float32Array(x))));
+      if (dist < bestDist) { bestDist = dist; best = u; }
+    }
+    fx.pct = pctOf(bestDist);
+    if (best && bestDist < THRESHOLD) {
+      if (!fx.matchSince) fx.matchSince = Date.now();
+      if (Date.now() - fx.matchSince > 900) { return identify(best); }   // ~1 စက္ကန့် ကိုက်နေမှ နာမည်ပြ (မချိုး)
+    } else fx.matchSince = 0;
+  } else fx.matchSince = 0;
+  if (Date.now() - faceStart > FACEFIRST_TIMEOUT_MS) {
+    toQRMode();
+    setStep('顔で見つかりませんでした。QRコードをかざすか、手動打刻を使ってください', '', '明るい場所で、カメラに近づくと認証しやすくなります');
+  }
+}
+
+/* ---------- 顔だけのとき：名前を表示するだけ（打刻はしない） ---------- */
+function identify(user) {
+  busy = true;
+  current = user;
+  fx.mode = 'id'; fx.name = user.name; fx.pct = 100;
+  const att = attendedInfo(user.id);
+  if (att) {
+    const t = new Date(att.time).toLocaleTimeString('ja-JP');
+    fx.name = user.name + '  出席済み';
+    setStep(user.name + ' さん、この授業は出席済みです（' + t + '）', 'ok', '同じ授業時間（' + periodMin + '分）では二度打刻できません');
+    $('result').innerHTML = `<div class="msg ok result">
+      <img src="${user.photo || ''}" alt="">
+      <div><h2>${esc(user.name)}</h2>
+      <div><b>この授業は出席済み</b> · ${t}</div></div></div>`;
+  } else {
+    setStep(user.name + ' さんですね。打刻するには QRコードをカメラにかざしてください', 'ok');
+    $('result').innerHTML = `<div class="msg result">
+      <img src="${user.photo || ''}" alt="">
+      <div><h2>${esc(user.name)}</h2>
+      <div>顔で本人を確認しました。打刻は QRコード + 顔認証 が必要です</div></div></div>`;
+  }
+  setTimeout(() => { busy = false; $('result').innerHTML = ''; resetScan(); }, 4000);
+}
+
+async function scanQR(fromFace) {
+  if (!video.videoWidth) return;
+  work.width = video.videoWidth; work.height = video.videoHeight;
+  const ctx = work.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0);
+  const img = ctx.getImageData(0, 0, work.width, work.height);
+  const code = jsQR(img.data, img.width, img.height);
+  if (!code) return;
+  busy = true;
+  fx.qr = { loc: code.location, t: Date.now() };
+  const r = await fetch('/api/users/' + encodeURIComponent(code.data));
+  if (!r.ok) {
+    fx.mode = 'badqr';
+    soundNG();
+    setStep('未登録のQRコードです', 'bad');
+    setTimeout(() => { busy = false; if (fromFace) resetScan(); else toQRMode(); }, 2000);
+    return;
+  }
+  current = await r.json();
+  state = 'face'; faceStart = Date.now(); busy = false;
+  fx.mode = 'face'; fx.det = null; fx.matchSince = 0;
+  $('result').innerHTML = '';
+  setStep('② QRを確認しました。カメラに顔を向けてください…');
+}
+
+async function checkFace() {
+  const d = await gpu(() => faceapi.detectSingleFace(video, opts()).withFaceLandmarks().withFaceDescriptor());
+  if (d) {
+    const list = current.descriptors || [current.descriptor];
+    const dist = Math.min(...list.map(x => faceapi.euclideanDistance(d.descriptor, new Float32Array(x))));
+    fx.pct = pctOf(dist);
+    if (dist < THRESHOLD) {
+      if (!fx.matchSince) fx.matchSince = Date.now();
+      if (Date.now() - fx.matchSince > 900) return success();   // ~1 စက္ကန့် ကိုက်နေမှ အတည်ပြု
+    } else fx.matchSince = 0;
+  } else fx.matchSince = 0;
+  if (Date.now() - faceStart > FACE_TIMEOUT_MS) {
+    busy = true;
+    failCount++;
+    fx.mode = 'fail';
+    soundNG();
+    setStep('顔がQRの登録者と一致しません。もう一度お試しください', 'bad',
+      'ヒント：明るい場所で、カメラに近づいて、マスク・帽子を外すと認証しやすくなります' +
+      (failCount >= 2 ? '。2回失敗したので手動打刻も使えます' : ''));
+    if (failCount >= 2) $('manualBox').classList.remove('hidden');
+    setTimeout(() => { busy = false; toQRMode(); }, 3000);
+  }
+}
+
+async function success() {
+  busy = true;
+  failCount = 0;
+  $('manualBox').classList.add('hidden');
+  fx.mode = 'ok'; fx.name = current.name; fx.pct = 100;
+  const rec = await fetch('/api/attendance', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: current.id })
+  }).then(r => r.json());
+  const timeStr = new Date(rec.time).toLocaleTimeString('ja-JP');
+  if (rec.duplicate) {
+    fx.name = current.name + '  出席済み';
+    setStep('この授業（' + (rec.periodMinutes || periodMin) + '分）は出席済みです', 'ok',
+      rec.remainMin ? '次の打刻まで あと約' + rec.remainMin + '分' : '');
+    $('result').innerHTML = `<div class="msg ok result">
+      <img src="${current.photo || ''}" alt="">
+      <div><h2>${esc(current.name)}</h2>
+      <div><b>出席済み</b> · ${timeStr}</div></div></div>`;
+  } else {
+    soundOK();
+    fx.name = current.name + '  出席';
+    setStep('出席を記録しました', 'ok');
+    $('result').innerHTML = `<div class="msg ok result">
+      <img src="${current.photo || ''}" alt="">
+      <div><h2>${esc(current.name)}</h2>
+      <div><b>出席</b> · ${timeStr}</div></div></div>`;
+  }
+  setTimeout(() => { busy = false; $('result').innerHTML = ''; resetScan(); }, 2500);
+}
+
+/* ---------- လက်နဲ့ မှတ်ခြင်း (manual fallback) ---------- */
+async function manualPunch(type) {
+  const userId = $('mUser').value;
+  const reason = $('mReason').value.trim();
+  const msg = $('mMsg');
+  if (!userId) { msg.className = 'msg bad'; msg.textContent = '名前を選んでください'; return; }
+  const rec = await fetch('/api/attendance', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, type, manual: true, reason })
+  }).then(r => r.json()).catch(() => null);
+  if (rec && !rec.error) {
+    soundOK();
+    msg.className = 'msg ok';
+    msg.textContent = rec.duplicate ? '直前に打刻済みです' : '手動で ' + modeLabel(type) + ' を打刻しました';
+    $('mReason').value = '';
+  } else {
+    soundNG();
+    msg.className = 'msg bad';
+    msg.textContent = '打刻できませんでした';
+  }
+}
+$('mIn').onclick = () => manualPunch('in');
+$('mOut').onclick = () => manualPunch('out');
+
+/* ---------- Face-scan overlay ---------- */
+const fxc = $('fx'), g = fxc.getContext('2d');
+const COL = { scan: '#35e0e0', ok: '#3ddc84', bad: '#ff5a4d' };
+
+function brackets(x, y, w, h, col, lw) {
+  const l = Math.min(w, h) * 0.22;
+  g.strokeStyle = col; g.lineWidth = lw || 4; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(x, y + l); g.lineTo(x, y); g.lineTo(x + l, y);
+  g.moveTo(x + w - l, y); g.lineTo(x + w, y); g.lineTo(x + w, y + l);
+  g.moveTo(x + w, y + h - l); g.lineTo(x + w, y + h); g.lineTo(x + w - l, y + h);
+  g.moveTo(x + l, y + h); g.lineTo(x, y + h); g.lineTo(x, y + h - l);
+  g.stroke();
+}
+function tag(text, x, y, col) {
+  g.font = '600 15px "Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif';
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  const w = g.measureText(text).width + 16;
+  g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(x, y - 24, w, 24);
+  g.fillStyle = col; g.fillText(text, x + 8, y - 12);
+}
+
+function follow(det) {                                   // ဘောင်ကို ပစ်မှတ်ဆီ ချောချောမွေ့မွေ့ လိုက်ရွှေ့
+  const t = det.box, k = 0.45;
+  if (!fx.sm) fx.sm = { x: t.x, y: t.y, w: t.width, h: t.height, pts: det.pts.map(p => ({ x: p.x, y: p.y })) };
+  const m = fx.sm;
+  m.x += (t.x - m.x) * k; m.y += (t.y - m.y) * k;
+  m.w += (t.width - m.w) * k; m.h += (t.height - m.h) * k;
+  det.pts.forEach((p, i) => { m.pts[i].x += (p.x - m.pts[i].x) * k; m.pts[i].y += (p.y - m.pts[i].y) * k; });
+  return m;
+}
+
+function draw(ts) {
+  const W = video.videoWidth || 640, H = video.videoHeight || 480;
+  if (fxc.width !== W || fxc.height !== H) { fxc.width = W; fxc.height = H; }
+  g.clearRect(0, 0, W, H);
+  const m = fx.mode;
+
+  if (m === 'qr' || m === 'badqr') {
+    const s = H * 0.55, x = (W - s) / 2, y = (H - s) / 2;
+    const col = m === 'badqr' ? COL.bad : COL.scan;
+    brackets(x, y, s, s, col, 5);
+    tag(m === 'badqr' ? 'UNKNOWN QR' : 'SHOW QR CODE', x, y - 6, col);
+    if (fx.qr && Date.now() - fx.qr.t < 1200) {
+      const l = fx.qr.loc, pts = [l.topLeftCorner, l.topRightCorner, l.bottomRightCorner, l.bottomLeftCorner];
+      g.strokeStyle = m === 'badqr' ? COL.bad : COL.ok; g.lineWidth = 4; g.beginPath();
+      pts.forEach((p, i) => i ? g.lineTo(W - p.x, p.y) : g.moveTo(W - p.x, p.y));
+      g.closePath(); g.stroke();
+    }
+  }
+  if (m === 'qr' || m === 'face' || m === 'reg' || m === 'ok' || m === 'fail' || m === 'id') {
+    const fixed = m === 'ok' || m === 'fail' || m === 'id';
+    const fresh = fx.det && (fixed || Date.now() - fx.det.t < 500);
+    if (!fresh && m === 'qr') {
+      fx.sm = null;
+    } else if (!fresh) {
+      fx.sm = null;
+      g.font = '600 18px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(W / 2 - 110, H / 2 - 18, 220, 36);
+      g.fillStyle = COL.scan; g.fillText('LOOKING FOR FACE…', W / 2, H / 2);
+    } else {
+      fx.shown += (fx.pct - fx.shown) * 0.2;
+      const b = follow(fx.det), pad = b.w * 0.12;
+      const bw = b.w + pad * 2, bh = b.h + pad * 2, by = b.y - pad;
+      const bx = W - (b.x - pad + bw);                       // camera ကို mirror ပြထားလို့ x ကို ပြောင်းပြန်
+      const col = (m === 'ok' || m === 'id') ? COL.ok : m === 'fail' ? COL.bad : (m === 'face' && fx.pct >= 80 ? COL.ok : COL.scan);
+
+      g.fillStyle = col;
+      b.pts.forEach(p => { g.beginPath(); g.arc(W - p.x, p.y, 2, 0, 6.2832); g.fill(); });
+
+      if (!fixed) {                                          // အပေါ်အောက် ပြေးနေတဲ့ scan line
+        const t = (ts / 1100) % 2, f = t < 1 ? t : 2 - t, ly = by + f * bh;
+        const gr = g.createLinearGradient(0, ly - 36, 0, ly);
+        gr.addColorStop(0, 'rgba(53,224,224,0)'); gr.addColorStop(1, 'rgba(53,224,224,.4)');
+        g.fillStyle = gr; g.fillRect(bx, Math.max(by, ly - 36), bw, Math.min(36, ly - by));
+        g.fillStyle = col; g.fillRect(bx, ly - 1.5, bw, 3);
+      }
+      brackets(bx, by, bw, bh, col, 4);
+
+      const ty = Math.max(by, 30) - 6;
+      if (m === 'reg' || m === 'qr') tag(m === 'reg' && fx.regLabel ? fx.regLabel : 'FACE DETECTED', bx, ty, col);
+      else if (m === 'face') tag('ANALYZING  ' + Math.round(fx.shown) + '%', bx, ty, col);
+      else if (m === 'id') tag(fx.name, bx, ty, col);
+      else if (m === 'ok') tag('VERIFIED  ' + fx.name, bx, ty, col);
+      else tag('NOT MATCHED', bx, ty, col);
+
+      if (m === 'face') {                                    // ကိုက်ညီမှု bar (80% = လက်ခံမည့်နေရာ)
+        const yy = by + bh + 10;
+        g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(bx, yy, bw, 8);
+        g.fillStyle = col; g.fillRect(bx, yy, bw * Math.min(1, fx.shown / 100), 8);
+        g.fillStyle = '#fff'; g.fillRect(bx + bw * 0.8 - 1, yy - 3, 2, 14);
+      }
+    }
+  }
+  if (m === 'reg' && fx.instr) {
+    g.font = '700 24px "Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const w = Math.min(W - 20, g.measureText(fx.instr).width + 40);
+    g.fillStyle = 'rgba(0,0,0,.72)'; g.fillRect((W - w) / 2, H - 64, w, 44);
+    g.fillStyle = '#fff'; g.fillText(fx.instr, W / 2, H - 42);
+  }
+  requestAnimationFrame(draw);
+}
+
+/* ---------- Register ---------- */
+function makeQR(text) {
+  const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+  return qr.createDataURL(8, 4);
+}
+
+const STEPS = [
+  { key: 'front', label: '正面', instr: 'まっすぐカメラを見てください', hud: 'LOOK STRAIGHT', desc: true },
+  { key: 'up',    label: '上',   instr: '顔をゆっくり上に向けてください', hud: 'LOOK UP', desc: true },
+  { key: 'mouth', label: '口',   instr: '口を大きく開けてください', hud: 'OPEN MOUTH', desc: true },
+  { key: 'side1', label: '横',   instr: '顔を横に向けてください', hud: 'TURN SIDE', desc: true },
+  { key: 'side2', label: '反対', instr: '反対側にも向けてください', hud: 'TURN OTHER SIDE', desc: true },
+];
+
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function metrics(pts) {                                   // 68点のランドマークから向き・口の開きを計算
+  const eyeY = (pts[36].y + pts[45].y) / 2;
+  return {
+    yaw: (pts[30].x - pts[36].x) / d2(pts[36], pts[45]),  // 左右（正面≒0.5）
+    pitch: (pts[30].y - eyeY) / (pts[8].y - eyeY),        // 上下（上を向くと小さくなる）
+    mouth: d2(pts[62], pts[66]) / d2(pts[60], pts[64]),   // 口の開き
+  };
+}
+function poseOK(key, m, box, base, side) {
+  if (key === 'front') return Math.abs(m.yaw - 0.5) < 0.1 && box.width > 90;
+  if (key === 'up') return m.pitch < base.pitch - 0.06 && Math.abs(m.yaw - base.yaw) < 0.15;
+  if (key === 'mouth') return m.mouth > 0.3;
+  const dy = m.yaw - base.yaw;
+  if (key === 'side1') return Math.abs(dy) > 0.12;
+  return Math.sign(dy) === -side && Math.abs(dy) > 0.12;
+}
+async function waitPose(key, base, side, ms) {            // ポーズが3フレーム続いたら成功
+  const end = Date.now() + ms; let last = 0, ok = 0;
+  while (Date.now() < end) {
+    const d = fx.det;
+    if (d && d.t !== last && Date.now() - d.t < 600) {
+      last = d.t;
+      const m = metrics(d.pts);
+      ok = poseOK(key, m, d.box, base, side) ? ok + 1 : 0;
+      if (ok >= 3) return m;
+    }
+    await sleep(30);
+  }
+  return null;
+}
+async function grab() {                                   // 特徴量を計算（この間だけ追跡を止める）
+  regBusy = true;
+  try {
+    return await withTimeout(gpu(() => faceapi.detectSingleFace(video, opts()).withFaceLandmarks().withFaceDescriptor()),
+                             10000, '顔の解析がタイムアウトしました');
+  } finally { regBusy = false; }
+}
+function renderChips(active) {
+  $('chips').innerHTML = STEPS.map((st, i) =>
+    `<span class="chip ${i < active ? 'done' : i === active ? 'now' : ''}">${i < active ? '✓ ' : ''}${st.label}</span>`).join('');
+}
+
+async function doRegister() {
+  const name = $('name').value.trim();
+  const msg = $('regmsg');
+  if (!name) { msg.className = 'msg bad'; msg.textContent = '名前を入力してください'; return; }
+  $('qrout').innerHTML = '';
+  const t0 = performance.now();
+  const descs = []; let photo = null, base = null, side = 0;
+  try {
+    for (let i = 0; i < STEPS.length; i++) {
+      const st = STEPS[i];
+      renderChips(i);
+      fx.instr = st.instr; fx.regLabel = st.hud;
+      // このステップだけ最大3回まで再試行（最初からやり直さない）
+      let m = null;
+      for (let attempt = 1; attempt <= 3 && !m; attempt++) {
+        msg.className = 'msg';
+        msg.textContent = `${i + 1}/${STEPS.length}　${st.instr}` + (attempt > 1 ? `（再試行 ${attempt}/3）` : '');
+        m = await waitPose(st.key, base, side, 25000);
+      }
+      if (!m) throw new Error('「' + st.label + '」のポーズが時間切れです。明るい場所で顔全体が映るようにして、もう一度「登録を開始」を押してください');
+      if (st.key === 'side1') side = Math.sign(m.yaw - base.yaw);
+      if (st.desc) {
+        const r = await grab();
+        if (r) {
+          descs.push(Array.from(r.descriptor));
+          if (st.key === 'front') {
+            base = metrics(r.landmarks.positions);
+            const c = document.createElement('canvas'); c.width = c.height = 160;
+            const b = r.detection.box, sz = Math.max(b.width, b.height) * 1.6;
+            c.getContext('2d').drawImage(video, b.x + b.width / 2 - sz / 2, b.y + b.height / 2 - sz / 2, sz, sz, 0, 0, 160, 160);
+            photo = c.toDataURL('image/jpeg', 0.8);
+          }
+        } else if (st.key === 'front') throw new Error('顔を認識できませんでした。明るい場所でもう一度お試しください');
+      }
+    }
+    renderChips(STEPS.length);
+    msg.className = 'msg'; msg.textContent = '保存中…';
+    const r = await fetch('/api/users', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, descriptor: descs[0], descriptors: descs, photo })
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error('保存できませんでした（' + r.status + ' ' + (err.error || '') + '）。server.js を最新版に入れ替えて、npm start をやり直してください');
+    }
+    const u = await r.json();
+    msg.className = 'msg ok';
+    msg.textContent = u.name + ' さんを登録しました（' + ((performance.now() - t0) / 1000).toFixed(1) + '秒）';
+    showQR(u);
+    $('name').value = '';
+    loadUsersCache();
+  } catch (e) {
+    console.error(e);
+    msg.className = 'msg bad'; msg.textContent = e.message;
+  } finally {
+    fx.instr = ''; fx.regLabel = '';
+  }
+}
+$('capture').onclick = async () => {
+  $('capture').disabled = true;
+  try { await doRegister(); } finally { $('capture').disabled = false; }
+};
+
+function showQR(u) {
+  const url = makeQR(u.id);
+  $('qrout').innerHTML = `<img src="${url}" width="200" alt="QR"><div>${esc(u.name)}</div>
+    <a class="btn sub" style="display:inline-block;margin-top:8px;text-decoration:none" href="${url}" download="${esc(u.name)}-qr.png">QRを保存</a>`;
+}
+
+/* ---------- Records ---------- */
+let lastAtt = [], lastUsers = [];
+
+function renderToday(att, users) {
+  const todayStr = new Date().toDateString();
+  const box = $('todayBox');
+  if (!users.length) { box.innerHTML = '<div class="chips"><span class="chip">登録ユーザーはいません</span></div>'; return; }
+  const periodList = [], todayList = [], noneList = [];
+  users.forEach(u => {
+    const mine = att.filter(a => a.userId === u.id && new Date(a.time).toDateString() === todayStr);
+    if (!mine.length) { noneList.push(u.name); return; }
+    const last = mine[0];   // att は新しい順
+    const label = u.name + '（' + new Date(last.time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) + '）';
+    if (Date.now() - new Date(last.time).getTime() < periodMin * 60000) periodList.push(label);
+    else todayList.push(label);
+  });
+  box.innerHTML =
+    (periodList.length ? '<div>🟢 この授業の出席：' + periodList.map(esc).join('、') + '</div>' : '') +
+    (todayList.length ? '<div>🔵 本日出席あり（前の時間）：' + todayList.map(esc).join('、') + '</div>' : '') +
+    (noneList.length ? '<div>🔴 未出席：' + noneList.map(esc).join('、') + '</div>' : '');
+}
+
+$('periodSave').onclick = async () => {
+  const m = Math.round(Number($('periodMin').value));
+  const msg = $('periodMsg');
+  if (!m || m < 1 || m > 600) { msg.textContent = '1〜600 の分を入力してください'; return; }
+  const s = await fetch('/api/settings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ periodMinutes: m })
+  }).then(r => r.json()).catch(() => null);
+  if (s && s.periodMinutes) {
+    periodMin = s.periodMinutes;
+    msg.textContent = '授業時間を ' + periodMin + ' 分に設定しました';
+    renderToday(lastAtt, lastUsers);
+  } else msg.textContent = '保存できませんでした（server.js が最新版か確認してください）';
+};
+
+async function loadRecords() {
+  loadSettings();
+  const [att, users] = await Promise.all([
+    fetch('/api/attendance').then(r => r.json()), fetch('/api/users').then(r => r.json())
+  ]);
+  lastAtt = att; lastUsers = users;
+  renderToday(att, users);
+  $('rows').innerHTML = att.slice(0, 100).map(a =>
+    `<tr><td>${new Date(a.time).toLocaleString('ja-JP')}</td><td>${esc(a.name)}${a.manual ? '<span class="badge">手動</span>' : ''}${a.edited ? '<span class="badge">修正済</span>' : ''}</td><td>${modeLabel(a.type)}</td>` +
+    `<td><button class="btn sub mini" data-flip="${a.id}" data-type="${a.type}">切替</button> <button class="btn danger mini" data-adel="${a.id}">削除</button></td></tr>`).join('')
+    || '<tr><td colspan="4">記録はまだありません</td></tr>';
+  $('users').innerHTML = users.map(u => `<div class="u"><img src="${u.photo || ''}" alt=""><span>${esc(u.name)}</span>
+    <button class="btn sub" data-qr="${u.id}">QR</button><button class="btn danger" data-del="${u.id}">削除</button></div>`).join('')
+    || '<div>登録ユーザーはいません</div>';
+  window._users = users;
+}
+
+$('rows').onclick = async e => {
+  const flip = e.target.dataset.flip, adel = e.target.dataset.adel;
+  if (flip) {
+    const next = e.target.dataset.type === 'in' ? 'out' : 'in';
+    if (confirm('区分を「' + modeLabel(next) + '」に修正しますか？')) {
+      await fetch('/api/attendance/' + flip, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: next }) });
+      loadRecords();
+    }
+  }
+  if (adel && confirm('この打刻を削除しますか？')) {
+    await fetch('/api/attendance/' + adel, { method: 'DELETE' });
+    loadRecords();
+  }
+};
+
+$('csvBtn').onclick = () => {
+  const mv = $('csvMonth').value;   // 'YYYY-MM'（空なら全期間）
+  const rows = lastAtt.filter(a => {
+    if (!mv) return true;
+    const d = new Date(a.time);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') === mv;
+  }).slice().reverse();
+  const lines = [['日時', '名前', '区分', '備考'].join(',')].concat(rows.map(a => [
+    new Date(a.time).toLocaleString('ja-JP'),
+    '"' + String(a.name).replace(/"/g, '""') + '"',
+    modeLabel(a.type),
+    [a.manual ? '手動' + (a.reason ? ':' + a.reason : '') : '', a.edited ? '修正済' : ''].filter(Boolean).join(' ')
+  ].join(',')));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' });
+  const aEl = document.createElement('a');
+  aEl.href = URL.createObjectURL(blob);
+  aEl.download = 'attendance' + (mv ? '-' + mv : '') + '.csv';
+  aEl.click();
+  URL.revokeObjectURL(aEl.href);
+};
+
+$('users').onclick = async e => {
+  const del = e.target.dataset.del, qr = e.target.dataset.qr;
+  if (del && confirm('削除しますか？')) { await fetch('/api/users/' + del, { method: 'DELETE' }); loadRecords(); loadUsersCache(); }
+  if (qr) { const u = window._users.find(x => x.id === qr); $('tab-register').classList.remove('hidden'); showTab('register'); showQR(u); }
+};
+
+/* ---------- Tabs ---------- */
+function showTab(t) {
+  tab = t;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  ['checkin', 'register', 'records'].forEach(n => $('tab-' + n).classList.toggle('hidden', n !== t));
+  fx.det = null; fx.sm = null;
+  if (t === 'register') fx.mode = 'reg';
+  else if (t === 'records') { fx.mode = 'idle'; loadRecords(); }
+  else if (state !== 'loading') { loadUsersCache(); resetScan(); }
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+(function initMonth() {
+  const d = new Date();
+  $('csvMonth').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+})();
+
+requestAnimationFrame(draw);
+trackLoop();
+init();
+</script>
+</body>
+</html>
