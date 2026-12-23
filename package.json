@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.19.2"},"description":"Face + QR attendance app","main":"server.js","name":"attendance-app","scripts":{"start":"node server.js"},"version":"1.0.0"}
